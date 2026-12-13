@@ -1,13 +1,39 @@
 <!DOCTYPE html>
-<html>
+<html lang="vi">
 <head>
     <meta charset="UTF-8">
     <title>{% block title %}CP OJ{% endblock %}</title>
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
     <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 1100px; margin: 0 auto; padding: 16px; }
+        nav { padding: 12px 0; border-bottom: 1px solid #e5e7eb; margin-bottom: 24px; }
+        nav a { margin-right: 12px; text-decoration: none; color: #2563eb; }
+        table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+        th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #e5e7eb; }
+        th { background: #f9fafb; font-weight: 600; }
+        .verdict { padding: 2px 8px; border-radius: 4px; font-weight: 600; font-size: 0.85em; }
+        .verdict-ac { background: #d1fae5; color: #065f46; }
+        .verdict-wa { background: #fee2e2; color: #991b1b; }
+        .verdict-tle, .verdict-mle, .verdict-ole { background: #fef3c7; color: #92400e; }
+        .verdict-rte, .verdict-ir { background: #fecaca; color: #991b1b; }
+        .verdict-ce { background: #e0e7ff; color: #3730a3; }
+        .verdict-ie, .verdict-unknown { background: #e5e7eb; color: #374151; }
+        .verdict-pending { background: #f3f4f6; color: #6b7280; }
+        .pagination { margin-top: 24px; display: flex; gap: 16px; align-items: center; }
+        pre { background: #1e1e1e; color: #d4d4d4; padding: 16px; overflow-x: auto; border-radius: 6px; }
+        .message { background: #fef2f2; color: #991b1b; padding: 12px; border-left: 4px solid #ef4444; }
+    </style>
 </head>
 <body>
-    <nav><a href="/">Home</a> | <a href="/login">Login</a> | <a href="/register">Register</a></nav>
+    <nav>
+        <a href="/">Home</a> |
+        <a href="/submissions">Bài nộp</a> |
+        {% block nav_auth %}
+            <a href="/login">Đăng nhập</a> |
+            <a href="/register">Đăng ký</a>
+        {% endblock %}
+    </nav>
     <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

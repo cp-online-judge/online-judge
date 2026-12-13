@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Bài nộp của tôi{% endblock %}
+{% block nav_auth %}
+    <span>Xin chào, <strong>{{ current_user.username }}</strong></span> |
+    <a href="/logout">Đăng xuất</a>
+{% endblock %}
+{% block content %}
+<h1>Bài nộp của tôi</h1>
+<p>Tổng cộng: <strong>{{ total }}</strong> bài nộp</p>
+
+{% if items.is_empty() %}
+<p>Bạn chưa nộp bài nào. <a href="/">Xem danh sách problems</a>.</p>
+{% else %}
+<table>
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Problem</th>
+            <th>Ngôn ngữ</th>
+            <th>Kết quả</th>
+            <th>Thời gian</th>
+            <th>Bộ nhớ</th>
+            <th>Nộp lúc</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for s in items %}
+        <tr>
+            <td><a href="/submissions/{{ s.id }}">#{{ s.id }}</a></td>
+            <td><a href="/problems/{{ s.problem_slug }}">{{ s.problem_title }}</a></td>
+            <td>{{ s.language }}</td>
+            <td><span class="verdict verdict-{{ s.verdict_class }}">{{ s.verdict_display }}</span></td>
+            <td>{{ s.time_display }}</td>
+            <td>{{ s.memory_display }}</td>
+            <td>{{ s.created_at_str }}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+
+<div class="pagination">
+    {% if has_prev %}
+        <a href="/submissions?page={{ page - 1 }}">← Trang trước</a>
+    {% endif %}
+    <span>Trang {{ page }} / {{ total_pages }}</span>
+    {% if has_next %}
+        <a href="/submissions?page={{ page + 1 }}">Trang sau →</a>
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}

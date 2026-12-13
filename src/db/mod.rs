@@ -1,8 +1,9 @@
 //! src/db/mod.rs — Postgres pool + query helpers.
 //! Dùng runtime query_as (không macro) để không cần DATABASE_URL lúc compile.
 
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use chrono::{DateTime, Utc};
 use sqlx::Row;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
 use crate::config::DbConfig;
 use crate::models::{Problem, Submission, TestCase, User};
@@ -295,4 +296,88 @@ pub async fn cleanup_unverified_users(
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+// ============================================================
+// Web submissions (có join problem + pagination)
+// ============================================================
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SubmissionListRow {
+    pub id: i64,
+    pub problem_slug: String,
+    pub problem_title: String,
+    pub language: String,
+    pub verdict: Option<String>,
+    pub time_sec: Option<f64>,
+    pub memory_kb: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn count_user_submissions(pool: &PgPool, user_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::bigint FROM submissions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn list_user_submissions(
+    pool: &PgPool,
+    user_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<SubmissionListRow>, sqlx::Error> {
+    sqlx::query_as::<_, SubmissionListRow>(
+        "SELECT s.id,
+                p.slug  AS problem_slug,
+                p.title AS problem_title,
+                s.language, s.verdict, s.time_sec, s.memory_kb, s.created_at
+         FROM submissions s
+         JOIN problems p ON p.id = s.problem_id
+         WHERE s.user_id = $1
+         ORDER BY s.id DESC
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(user_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SubmissionFull {
+    pub id: i64,
+    pub user_id: i64,
+    pub problem_id: i64,
+    pub problem_slug: String,
+    pub problem_title: String,
+    pub language: String,
+    pub source_code: String,
+    pub verdict: Option<String>,
+    pub score: i32,
+    pub time_sec: Option<f64>,
+    pub memory_kb: Option<i64>,
+    pub message: Option<String>,
+    pub judged_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn find_submission_full(
+    pool: &PgPool,
+    id: i64,
+) -> Result<Option<SubmissionFull>, sqlx::Error> {
+    sqlx::query_as::<_, SubmissionFull>(
+        "SELECT s.id, s.user_id, s.problem_id,
+                p.slug  AS problem_slug,
+                p.title AS problem_title,
+                s.language, s.source_code, s.verdict, s.score,
+                s.time_sec, s.memory_kb, s.message, s.judged_at, s.created_at
+         FROM submissions s
+         JOIN problems p ON p.id = s.problem_id
+         WHERE s.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }

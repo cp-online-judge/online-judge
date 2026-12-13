@@ -27,6 +27,8 @@ pub struct Problem {
     pub comparator: String,
     pub float_abs_eps: f64,
     pub float_rel_eps: f64,
+    pub visibility: String,
+    pub owner_id: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -50,6 +52,8 @@ pub struct Submission {
     pub language: String,
     pub source_code: String,
     pub verdict: Option<String>,
+    pub status: String,
+    pub current_test: i32,
     pub score: i32,
     pub time_sec: Option<f64>,
     pub memory_kb: Option<i64>,

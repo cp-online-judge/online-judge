@@ -7,13 +7,14 @@ use crate::api::{router, AppState};
 use crate::captcha::CaptchaVerifier;
 use crate::config::{DbConfig, SecurityConfig};
 use crate::db;
-use crate::email::EmailService;
+use crate::email::EmailRouter;
 
 pub async fn run(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // ---------- DB ----------
     let cfg = DbConfig::from_env()?;
     tracing::info!("DB : {}", cfg.sanitized_summary());
 
-    // JWT
+    // ---------- JWT ----------
     let jwt_secret = std::env::var("JWT_SECRET")
         .map_err(|_| "thiếu env JWT_SECRET")?;
     if jwt_secret.len() < 32 {
@@ -24,21 +25,37 @@ pub async fn run(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(7);
 
-    // DB
+    // ---------- Postgres pool ----------
     let pool = db::connect(&cfg).await?;
     tracing::info!("✅ Đã kết nối Postgres");
 
-    // Security / Captcha / Email
-    let security = SecurityConfig::from_env();
+    // ---------- Security config ----------
+    let mut security = SecurityConfig::from_env();
+
+    // ---------- Email router ----------
+    let email = EmailRouter::from_env();
+
+    // Nếu mail tắt mà policy vẫn yêu cầu verify → tự tắt để tránh user bị khoá.
+    // (Hàm này cũng log warning khi phát hiện conflict.)
+    security.apply_email_status();
+
+    // ---------- Log trạng thái ----------
+    let register_policy = security.policy_for("register");
+    let login_policy = security.policy_for("login");
     tracing::info!(
-        "security: default_captcha={:?}, register_policy={:?}",
+        "security: default_captcha={:?}, register_captcha={:?}, \
+         register_verify={}, login_verify={}, mail={}",
         security.default_policy.captcha_chain,
-        security.policy_for("register").captcha_chain
+        register_policy.captcha_chain,
+        register_policy.require_email_verification,
+        login_policy.require_email_verification,
+        if email.is_enabled() { "ON" } else { "OFF" }
     );
 
+    // ---------- Captcha verifier ----------
     let captcha = CaptchaVerifier::new(security.clone());
-    let email = EmailService::from_env();
 
+    // ---------- AppState ----------
     let state = AppState {
         pool: Arc::new(pool),
         jwt_secret: Arc::new(jwt_secret),
@@ -47,8 +64,10 @@ pub async fn run(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
         captcha: Arc::new(captcha),
         email: Arc::new(email),
     };
+
     let app = router(state);
 
+    // ---------- Bind & serve ----------
     let addr: SocketAddr = bind.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("🚀 HTTP server: http://{addr}");
@@ -60,5 +79,6 @@ pub async fn run(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await?;
+
     Ok(())
 }

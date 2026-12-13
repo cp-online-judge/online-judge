@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Bài nộp — {{ title }}{% endblock %}
+{% block nav_auth %}
+    <a href="/submissions">Bài nộp của tôi</a> |
+    <span>Xin chào, <strong>{{ current_user.username }}</strong></span> |
+    <a href="/logout">Đăng xuất</a>
+{% endblock %}
+{% block content %}
+<h1>Bài nộp — {{ title }}</h1>
+<p><a href="/problems/{{ slug }}">← Về đề bài</a></p>
+
+<div style="margin:16px 0">
+    <a href="/problems/{{ slug }}/submissions?filter=mine"
+       style="{% if filter == "mine" %}font-weight:700;border-bottom:2px solid #2563eb{% endif %}">Của tôi</a>
+    {% if show_all_tab %}
+        · <a href="/problems/{{ slug }}/submissions?filter=all"
+             style="{% if filter == "all" %}font-weight:700;border-bottom:2px solid #2563eb{% endif %}">Tất cả</a>
+    {% endif %}
+</div>
+
+<p>Tổng cộng: <strong>{{ total }}</strong> bài nộp</p>
+{% if items.is_empty() %}
+    <p>Chưa có bài nộp nào.</p>
+{% else %}
+<table>
+    <thead><tr><th>#</th><th>User</th><th>Ngôn ngữ</th><th>Kết quả</th><th>Thời gian</th><th>Bộ nhớ</th><th>Nộp lúc</th></tr></thead>
+    <tbody>{% for s in items %}
+        <tr>
+            <td><a href="/submissions/{{ s.id }}">#{{ s.id }}</a></td>
+            <td>{% if s.is_self %}<strong>{{ s.username }}</strong> (bạn){% else %}{{ s.username }}{% endif %}</td>
+            <td>{{ s.language }}</td>
+            <td><span class="verdict verdict-{{ s.verdict_class }}">{{ s.verdict_display }}</span></td>
+            <td>{{ s.time_display }}</td><td>{{ s.memory_display }}</td><td>{{ s.created_at_str }}</td>
+        </tr>
+    {% endfor %}</tbody>
+</table>
+<div class="pagination">
+    {% if has_prev %}<a href="/problems/{{ slug }}/submissions?filter={{ filter }}&page={{ page - 1 }}">← Trước</a>{% endif %}
+    <span>Trang {{ page }} / {{ total_pages }}</span>
+    {% if has_next %}<a href="/problems/{{ slug }}/submissions?filter={{ filter }}&page={{ page + 1 }}">Sau →</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

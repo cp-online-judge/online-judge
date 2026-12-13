@@ -9,11 +9,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use tokio::sync::mpsc::UnboundedSender;
+
 use crate::sandbox::{Sandbox, SandboxConfig, Verdict};
 
 // ============================================================
 // Language
 // ============================================================
+
+#[derive(Debug, Clone)]
+pub struct TestResult {
+    pub index: usize,
+    pub verdict: JudgeVerdict,
+    pub time_sec: f64,
+    pub memory_kb: u64,
+    pub score: i32,
+    pub max_score: i32,
+    pub message: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct JudgeOutcome {
@@ -22,6 +35,15 @@ pub struct JudgeOutcome {
     pub max_time_sec: f64,
     /// Max memory across all tests đã chạy
     pub max_memory_kb: u64,
+    pub tests: Vec<TestResult>,
+    pub score: i32,
+    pub max_score: i32,
+}
+
+#[derive(Debug, Clone)]
+pub enum JudgeProgress {
+    Compiling,
+    Running(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +363,13 @@ fn compile(lang: Language, work: &Path) -> Result<(), String> {
         .map_err(|e| format!("không chạy được {}: {e}", compiler.display()))?;
 
     if !output.status.success() {
+        if output.status.code().is_none() {
+            return Err(
+                "[HỆ THỐNG] Trình biên dịch bị hệ điều hành kill (quá tải RAM/CPU). Vui lòng thử lại sau."
+                    .to_string(),
+            );
+        }
+
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let msg = if !stderr.trim().is_empty() {
@@ -366,9 +395,11 @@ pub fn judge(
     lang: Language,
     problem: &Problem,
     box_id: u32,
+    progress_tx: UnboundedSender<JudgeProgress>,
 ) -> JudgeOutcome {
     let mut max_time_sec: f64 = 0.0;
     let mut max_memory_kb: u64 = 0;
+    let mut test_results = Vec::with_capacity(problem.tests.len());
 
     // helper closure để wrap kết quả
     macro_rules! ret {
@@ -377,6 +408,9 @@ pub fn judge(
                 verdict: $v,
                 max_time_sec,
                 max_memory_kb,
+                tests: test_results,
+                score: 0,
+                max_score: 100,
             }
         };
     }
@@ -391,6 +425,7 @@ pub fn judge(
         ret!(JudgeVerdict::InternalError(format!("ghi source: {e}")));
     }
 
+    let _ = progress_tx.send(JudgeProgress::Compiling);
     if let Err(msg) = compile(lang, work.path()) {
         ret!(JudgeVerdict::CompilationError(msg));
     }
@@ -401,7 +436,7 @@ pub fn judge(
     }
 
     let mut sb = Sandbox::new(box_id);
-    if let Err(e) = sb.init() {
+    if let Err(e) = sb.init_with_retry() {
         ret!(JudgeVerdict::InternalError(format!("sandbox init: {e}")));
     }
 
@@ -423,8 +458,11 @@ pub fn judge(
         0
     };
 
+    let mut final_verdict = JudgeVerdict::Accepted;
+
     for (i, tc) in problem.tests.iter().enumerate() {
         let test_no = i + 1;
+        let _ = progress_tx.send(JudgeProgress::Running(test_no));
 
         if let Err(e) = sb.write_box_file("input.txt", tc.input.as_bytes()) {
             ret!(JudgeVerdict::InternalError(format!("write input test {test_no}: {e}")));
@@ -449,76 +487,144 @@ pub fn judge(
             Err(e) => ret!(JudgeVerdict::InternalError(format!("run test {test_no}: {e}"))),
         };
 
-        // Track max
         max_time_sec = max_time_sec.max(result.time_sec);
         max_memory_kb = max_memory_kb.max(result.memory_kb);
+
+        let mut test_message = None;
+        let mut current_test_verdict = JudgeVerdict::Accepted;
 
         if problem.output_limit_kb > 0 {
             let out_kb = sb.box_file_size_kb("output.txt");
             if out_kb > problem.output_limit_kb {
-                ret!(JudgeVerdict::OutputLimitExceeded {
+                current_test_verdict = JudgeVerdict::OutputLimitExceeded {
                     test: test_no,
                     output_kb: out_kb,
-                });
+                };
+                test_message = Some(format!("Output limit exceeded: {out_kb}KB"));
             }
         }
 
-        match result.verdict {
-            Verdict::Ok => {}
-            Verdict::TimeLimitExceeded => {
-                ret!(JudgeVerdict::TimeLimitExceeded {
+        if matches!(current_test_verdict, JudgeVerdict::Accepted) {
+            match result.verdict {
+                Verdict::Ok => {
+                    let actual = match sb.read_box_file("output.txt") {
+                        Ok(output) => output,
+                        Err(error) => {
+                            current_test_verdict = JudgeVerdict::InternalError(format!(
+                                "read output test {test_no}: {error}"
+                            ));
+                            String::new()
+                        }
+                    };
+                    if matches!(current_test_verdict, JudgeVerdict::Accepted)
+                        && !problem.comparator.compare(&tc.expected_output, &actual)
+                    {
+                        current_test_verdict = JudgeVerdict::WrongAnswer {
+                            test: test_no,
+                            expected_preview: truncate(&tc.expected_output, 200),
+                            actual_preview: truncate(&actual, 200),
+                        };
+                        test_message = Some(format!(
+                            "Expected: {}\nActual: {}",
+                            truncate(&tc.expected_output, 200),
+                            truncate(&actual, 200)
+                        ));
+                    }
+                }
+                Verdict::TimeLimitExceeded => {
+                    current_test_verdict = JudgeVerdict::TimeLimitExceeded {
                     test: test_no,
                     time_sec: result.time_sec,
                     wall_sec: result.wall_time_sec,
-                });
-            }
-            Verdict::MemoryLimitExceeded => {
-                ret!(JudgeVerdict::MemoryLimitExceeded {
-                    test: test_no,
-                    memory_kb: result.memory_kb,
-                });
-            }
-            Verdict::RuntimeError => {
-                if lang.is_interpreted() {
-                    ret!(JudgeVerdict::InvalidReturn {
-                        test: test_no,
-                        exit_code: result.exit_code,
-                    });
+                    };
+                    test_message = Some("Time limit exceeded".into());
                 }
-                let stderr = sb.read_box_file("stderr.txt").unwrap_or_default();
-                ret!(JudgeVerdict::RuntimeError {
-                    test: test_no,
-                    exit_code: result.exit_code,
-                    signal: result.signal,
-                    stderr_preview: truncate(&stderr, 500),
-                });
-            }
-            Verdict::InternalError => {
-                ret!(JudgeVerdict::InternalError(format!(
-                    "sandbox IE test {test_no}: {}",
-                    result.message
-                )));
+                Verdict::MemoryLimitExceeded => {
+                    current_test_verdict = JudgeVerdict::MemoryLimitExceeded {
+                        test: test_no,
+                        memory_kb: result.memory_kb,
+                    };
+                    test_message = Some("Memory limit exceeded".into());
+                }
+                Verdict::RuntimeError => {
+                    if lang.is_interpreted() {
+                        current_test_verdict = JudgeVerdict::InvalidReturn {
+                            test: test_no,
+                            exit_code: result.exit_code,
+                        };
+                    } else {
+                        let stderr = sb.read_box_file("stderr.txt").unwrap_or_default();
+                        current_test_verdict = JudgeVerdict::RuntimeError {
+                            test: test_no,
+                            exit_code: result.exit_code,
+                            signal: result.signal,
+                            stderr_preview: truncate(&stderr, 500),
+                        };
+                        test_message = Some(stderr);
+                    }
+                }
+                Verdict::InternalError => {
+                    current_test_verdict = JudgeVerdict::InternalError(format!(
+                        "sandbox IE test {test_no}: {}",
+                        result.message
+                    ));
+                    test_message = Some(result.message);
+                }
             }
         }
 
-        let actual = match sb.read_box_file("output.txt") {
-            Ok(s) => s,
-            Err(e) => ret!(JudgeVerdict::InternalError(format!(
-                "read output test {test_no}: {e}"
-            ))),
+        let test_score = if matches!(current_test_verdict, JudgeVerdict::Accepted) {
+            1
+        } else {
+            0
         };
+        if test_score == 0 && matches!(final_verdict, JudgeVerdict::Accepted) {
+            final_verdict = current_test_verdict.clone();
+        }
+        let is_internal_error = matches!(current_test_verdict, JudgeVerdict::InternalError(_));
+        test_results.push(TestResult {
+            index: test_no,
+            verdict: current_test_verdict,
+            time_sec: result.time_sec,
+            memory_kb: result.memory_kb,
+            score: test_score,
+            max_score: 1,
+            message: test_message,
+        });
 
-        if !problem.comparator.compare(&tc.expected_output, &actual) {
-            ret!(JudgeVerdict::WrongAnswer {
-                test: test_no,
-                expected_preview: truncate(&tc.expected_output, 200),
-                actual_preview: truncate(&actual, 200),
-            });
+        if is_internal_error {
+            let _ = sb.cleanup();
+            return JudgeOutcome {
+                verdict: final_verdict,
+                max_time_sec,
+                max_memory_kb,
+                tests: test_results,
+                score: 0,
+                max_score: 100,
+            };
         }
     }
 
     let _ = sb.cleanup();
-    ret!(JudgeVerdict::Accepted);
+    let total_tests = test_results.len();
+    let passed_tests = test_results
+        .iter()
+        .filter(|test| test.score == test.max_score)
+        .count();
+    let score = if total_tests == 0 {
+        0
+    } else {
+        ((passed_tests as f64 / total_tests as f64) * 100.0) as i32
+    };
+
+    JudgeOutcome {
+        verdict: final_verdict,
+        max_time_sec,
+        max_memory_kb,
+        tests: test_results,
+        score,
+        max_score: 100,
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -601,7 +707,8 @@ int main(){for(int i=0;i<20000000;i++)puts("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
     ];
 
     for (label, src, lang) in cases {
-        let outcome = judge(src, *lang, &problem, 0);
+        let (progress_tx, _progress_rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = judge(src, *lang, &problem, 0, progress_tx);
         print_verdict(label, &outcome.verdict);
         println!(
             "       ↳ {:.3}s {}KB",

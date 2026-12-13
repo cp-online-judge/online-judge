@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Gửi lại email xác thực{% endblock %}
+{% block content %}
+<div style="max-width:500px; margin:60px auto; padding:24px">
+    <h1>Gửi lại email xác thực</h1>
+
+    {% if email.is_empty() %}
+        <form method="post" action="/resend-verification">
+            <p>
+                <label>Email của bạn:
+                    <input type="email" name="email" required>
+                </label>
+            </p>
+            <p><button type="submit">Gửi lại</button></p>
+        </form>
+        <p><a href="/login">← Quay lại đăng nhập</a></p>
+    {% else %}
+        <p>
+            Nếu tài khoản với email <strong>{{ email }}</strong>
+            tồn tại và chưa được xác thực, một email mới đã được gửi.
+        </p>
+        <p>Vui lòng kiểm tra hộp thư (kể cả thư mục Spam).</p>
+        <p><a href="/login">← Đăng nhập</a></p>
+    {% endif %}
+</div>
+{% endblock %}

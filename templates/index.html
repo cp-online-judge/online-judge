@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Problems{% endblock %}
+{% block nav_auth %}
+    {% if let Some(u) = current_user %}
+        <a href="/submissions">Bài nộp</a> |
+        <span>Xin chào, <strong>{{ u.username }}</strong>{% if u.role == "admin" %} (admin){% else if u.role == "author" %} (author){% endif %}</span> |
+        <a href="/logout">Đăng xuất</a>
+    {% else %}
+        <a href="/login">Đăng nhập</a> |
+        <a href="/register">Đăng ký</a>
+    {% endif %}
+{% endblock %}
+{% block content %}
+<h1>Danh sách problems</h1>
+
+<h2>Public problems</h2>
+{% if public_problems.is_empty() %}
+    <p>Chưa có problem public nào.</p>
+{% else %}
+<table>
+    <thead><tr><th>#</th><th>Tiêu đề</th><th>Visibility</th><th>Time</th><th>Memory</th><th>AC / Tổng</th></tr></thead>
+    <tbody>{% for p in public_problems %}
+        <tr>
+            <td>{{ p.id }}</td><td><a href="/problems/{{ p.slug }}">{{ p.title }}</a></td>
+            <td><span style="color:#059669;font-weight:600">Public</span></td>
+            <td>{{ p.time_limit_ms }}ms</td><td>{{ p.memory_limit_kb }}KB</td>
+            <td>{{ p.ac_count }} / {{ p.total_count }}</td>
+        </tr>
+    {% endfor %}</tbody>
+</table>
+{% endif %}
+
+{% if !my_problems.is_empty() %}
+<h2>Problems của tôi</h2>
+<table>
+    <thead><tr><th>#</th><th>Tiêu đề</th><th>Visibility</th><th>Time</th><th>Memory</th><th>AC / Tổng</th></tr></thead>
+    <tbody>{% for p in my_problems %}
+        <tr>
+            <td>{{ p.id }}</td><td><a href="/problems/{{ p.slug }}">{{ p.title }}</a></td>
+            <td>{% if p.visibility == "public" %}Public{% else %}Private{% endif %}</td>
+            <td>{{ p.time_limit_ms }}ms</td><td>{{ p.memory_limit_kb }}KB</td>
+            <td>{{ p.ac_count }} / {{ p.total_count }}</td>
+        </tr>
+    {% endfor %}</tbody>
+</table>
+{% endif %}
+
+{% if let Some(all) = all_problems %}
+<h2>Tất cả problems (admin)</h2>
+<table>
+    <thead><tr><th>#</th><th>Tiêu đề</th><th>Visibility</th><th>Time</th><th>Memory</th><th>AC / Tổng</th></tr></thead>
+    <tbody>{% for p in all %}
+        <tr>
+            <td>{{ p.id }}</td><td><a href="/problems/{{ p.slug }}">{{ p.title }}</a></td>
+            <td>{% if p.visibility == "public" %}Public{% else %}Private{% endif %}</td>
+            <td>{{ p.time_limit_ms }}ms</td><td>{{ p.memory_limit_kb }}KB</td>
+            <td>{{ p.ac_count }} / {{ p.total_count }}</td>
+        </tr>
+    {% endfor %}</tbody>
+</table>
+{% endif %}
+{% endblock %}

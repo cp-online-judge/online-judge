@@ -6,38 +6,76 @@
 {% endblock %}
 {% block content %}
 <h1>Bài nộp #{{ id }}</h1>
+<p><a href="/problem/{{ problem_slug }}">← Về đề bài</a> | <a href="/submissions">Danh sách bài nộp</a></p>
 
-<table>
-    <tr><th style="width:180px">Problem</th><td><a href="/problems/{{ problem_slug }}">{{ problem_title }}</a></td></tr>
-    <tr><th>Ngôn ngữ</th><td>{{ language }}</td></tr>
-    <tr><th>Kết quả</th><td><span id="verdict" class="verdict verdict-{{ verdict_class }}">{{ verdict_display }}</span></td></tr>
-    <tr><th>Thời gian</th><td id="time-cell">{{ time_display }}</td></tr>
-    <tr><th>Bộ nhớ</th><td id="memory-cell">{{ memory_display }}</td></tr>
-    <tr><th>Điểm</th><td id="score-cell">{{ score }}</td></tr>
-    <tr><th>Nộp lúc</th><td>{{ created_at_str }}</td></tr>
-    {% if let Some(j) = judged_at_str %}
-    <tr><th>Chấm lúc</th><td>{{ j }}</td></tr>
+<div style="margin: 20px 0;">
+    <h2>Kết quả</h2>
+    <p style="font-size: 1.2em;">
+        <span id="verdict" class="verdict verdict-{{ verdict_class }}" style="padding: 4px 12px;">{{ verdict_display }}</span>
+    </p>
+
+    {% if is_full_view %}
+        {% if !test_results.is_empty() %}
+        <div style="margin-top: 16px; font-family: monospace;">
+            {% for t in test_results %}
+            <details {% if t.verdict != "AC" %}open{% endif %} style="margin-bottom: 8px; background: #1e1e1e; color: #d4d4d4; padding: 8px; border-radius: 4px;">
+                <summary style="cursor: pointer; font-weight: bold;">
+                    <span>Test case #{{ t.index }}: </span>
+                    <span class="verdict-{{ t.verdict_class }}">{{ t.verdict }}</span>
+                    <span style="color: #888;">[{{ t.time_sec }}s, {{ t.memory_kb / 1024 }}MB] ({{ t.score }}/{{ t.max_score }})</span>
+                </summary>
+                {% if let Some(msg) = t.message %}
+                <pre style="margin-top: 8px; padding: 8px; background: #2d2d2d; overflow-x: auto; font-size: 0.85em;">{{ msg }}</pre>
+                {% endif %}
+            </details>
+            {% endfor %}
+        </div>
+        {% endif %}
     {% endif %}
-</table>
 
-{% if let Some(msg) = message %}
-<h3>Chi tiết lỗi</h3>
-<pre class="message">{{ msg }}</pre>
+    <div style="margin-top: 24px; font-weight: bold;">
+        <p>Tài nguyên: {{ time_display }}, {{ memory_display }}</p>
+        <p>Điểm cuối cùng: {{ score }}/{{ max_score }} điểm</p>
+    </div>
+</div>
+
+{% if is_full_view %}
+    {% if let Some(msg) = message %}
+    <h3>Chi tiết lỗi</h3>
+    <pre class="message">{{ msg }}</pre>
+    {% endif %}
+    {% if let Some(src) = source_code %}
+    <h3>Source code</h3>
+    <pre><code>{{ src }}</code></pre>
+    {% endif %}
+{% else %}
+<div style="background:#fef3c7; padding:12px; margin:16px 0;">🔒 Bạn chưa đạt AC problem này nên không xem được source code.</div>
 {% endif %}
 
-<h3>Source code</h3>
-<pre><code>{{ source_code }}</code></pre>
-
 {% if !has_verdict %}
-<p id="poll-status">⏳ Đang chấm... trang sẽ tự cập nhật khi có kết quả.</p>
+<p id="poll-status" style="font-size: 1.2em; font-weight: bold;">
+    {% if status == "compiling" %}
+        ⚙️ Compiling...
+    {% else if status == "running" %}
+        🏃 Running on test #{{ current_test }}...
+    {% else %}
+        ⏳ In Queue...
+    {% endif %}
+</p>
 <script>
 (function poll() {
-    fetch('/submissions/{{ id }}/status', { credentials: 'same-origin' })
+    fetch('/submission/{{ id }}/status', { credentials: 'same-origin' })
         .then(r => r.ok ? r.json() : Promise.reject(r.status))
         .then(data => {
             if (data && data.verdict) {
                 location.reload();
             } else {
+                let text = "⏳ In Queue...";
+                if (data.status === "compiling") text = "⚙️ Compiling...";
+                if (data.status === "running") {
+                    text = `🏃 Running on test #${data.current_test}...`;
+                }
+                document.getElementById('poll-status').innerText = text;
                 setTimeout(poll, 1000);
             }
         })

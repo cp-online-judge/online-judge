@@ -38,7 +38,7 @@ fn read_cookie(parts: &Parts, name: &str) -> Option<String> {
 fn resolve_user(parts: &Parts, state: &AppState) -> Option<(i64, String, String)> {
     let token = read_cookie(parts, "token")?;
     let claims = decode_token(&state.jwt_secret, &token).ok()?;
-    if !matches!(claims.role.as_str(), "user" | "admin") {
+    if !matches!(claims.role.as_str(), "user" | "author" | "admin") {
         return None;
     }
     Some((claims.sub, claims.username, claims.role))

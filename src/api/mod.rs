@@ -14,7 +14,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::captcha::CaptchaVerifier;
 use crate::config::SecurityConfig;
-use crate::email::EmailService;
+use crate::email::EmailRouter;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -23,7 +23,7 @@ pub struct AppState {
     pub jwt_expiry_days: i64,
     pub security: Arc<SecurityConfig>,
     pub captcha: Arc<CaptchaVerifier>,
-    pub email: Arc<EmailService>,
+    pub email: Arc<EmailRouter>,
 }
 
 pub fn router(state: AppState) -> Router {

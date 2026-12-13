@@ -51,7 +51,12 @@ impl FromRequestParts<AppState> for AuthUser {
         let claims = decode_token(&state.jwt_secret, token).map_err(|e| {
             (StatusCode::UNAUTHORIZED, format!("token không hợp lệ: {e}"))
         })?;
-
+        if !matches!(claims.role.as_str(), "user" | "author" | "admin") {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "token scope không hợp lệ".into(),
+            ));
+        }
         Ok(AuthUser {
             id: claims.sub,
             username: claims.username,

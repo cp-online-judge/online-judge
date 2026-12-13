@@ -77,7 +77,8 @@ async fn worker_loop(
 
     // Cleanup box rác từ lần crash trước
     let _ = std::process::Command::new("isolate")
-        .args(["--cleanup", &format!("--box-id={box_id}")])
+        .args(["--cleanup", "--wait"])
+        .arg(format!("--box-id={box_id}"))
         .output();
 
     tracing::info!("worker[{worker_id}] sẵn sàng (box={box_id})");
@@ -122,7 +123,7 @@ async fn claim_and_judge(
     // ---- Claim 1 job qua SKIP LOCKED ----
     let row = sqlx::query(
         "UPDATE submissions
-         SET judging_at = now()
+         SET judging_at = now(), status = 'compiling', current_test = 0
          WHERE id = (
              SELECT id FROM submissions
              WHERE verdict IS NULL
@@ -160,6 +161,9 @@ async fn claim_and_judge(
                     )),
                     max_time_sec: 0.0,
                     max_memory_kb: 0,
+                    tests: Vec::new(),
+                    score: 0,
+                    max_score: 100,
                 },
                 worker_id,
             )
@@ -182,6 +186,9 @@ async fn claim_and_judge(
                     verdict: JudgeVerdict::InternalError(e),
                     max_time_sec: 0.0,
                     max_memory_kb: 0,
+                    tests: Vec::new(),
+                    score: 0,
+                    max_score: 100,
                 },
                 worker_id,
             )
@@ -191,10 +198,48 @@ async fn claim_and_judge(
 
     // ---- Chấm trên blocking thread ----
     // judge::judge() là sync (dùng Command, fs) — không chạy trên tokio runtime
-    let outcome = tokio::task::spawn_blocking(move || {
-        judge::judge(&source_code, lang, &judge_problem, box_id)
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+    let progress_pool = pool.clone();
+    let progress_task = tokio::spawn(async move {
+        while let Some(progress) = progress_rx.recv().await {
+            let (status, current_test) = match progress {
+                judge::JudgeProgress::Compiling => ("compiling", 0),
+                judge::JudgeProgress::Running(index) => {
+                    let current_test = match i32::try_from(index) {
+                        Ok(index) => index,
+                        Err(error) => {
+                            tracing::error!(
+                                "test index out of range for submission {submission_id}: {error}"
+                            );
+                            continue;
+                        }
+                    };
+                    ("running", current_test)
+                }
+            };
+
+            if let Err(error) = sqlx::query(
+                "UPDATE submissions SET status = $1, current_test = $2 WHERE id = $3",
+            )
+            .bind(status)
+            .bind(current_test)
+            .bind(submission_id)
+            .execute(&progress_pool)
+            .await
+            {
+                tracing::error!(
+                    "could not update progress for submission {submission_id}: {error}"
+                );
+            }
+        }
+    });
+
+    let judge_result = tokio::task::spawn_blocking(move || {
+        judge::judge(&source_code, lang, &judge_problem, box_id, progress_tx)
     })
-    .await?;
+    .await;
+    progress_task.await?;
+    let outcome = judge_result?;
 
     finalize(pool, submission_id, &outcome, worker_id).await
 }
@@ -211,28 +256,55 @@ async fn finalize(
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     let verdict_str = outcome.verdict.as_str();
     let message = verdict_message(&outcome.verdict);
-    let score = if outcome.verdict.is_accepted() { 100 } else { 0 };
 
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE submissions
-         SET verdict = $1, message = $2, score = $3,
+         SET verdict = $1, message = $2, score = $3, status = 'done',
              time_sec = $4, memory_kb = $5, judged_at = now()
          WHERE id = $6",
     )
     .bind(verdict_str)
     .bind(message)
-    .bind(score)
+    .bind(outcome.score)
     .bind(outcome.max_time_sec)
     .bind(outcome.max_memory_kb as i64)
     .bind(submission_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
+    sqlx::query("DELETE FROM submission_test_results WHERE submission_id = $1")
+        .bind(submission_id)
+        .execute(&mut *tx)
+        .await?;
+
+    for test in &outcome.tests {
+        sqlx::query(
+            "INSERT INTO submission_test_results
+             (submission_id, test_index, verdict, time_sec, memory_kb, score, max_score, message)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(submission_id)
+        .bind(i32::try_from(test.index)?)
+        .bind(test.verdict.as_str())
+        .bind(test.time_sec)
+        .bind(i64::try_from(test.memory_kb)?)
+        .bind(test.score)
+        .bind(test.max_score)
+        .bind(&test.message)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+
     tracing::info!(
-        "worker[{worker_id}] ✓ submission {submission_id} → {} ({:.3}s {}KB)",
+        "worker[{worker_id}] ✓ submission {submission_id} → {} ({:.3}s {}KB, {}/{})",
         verdict_str,
         outcome.max_time_sec,
-        outcome.max_memory_kb
+        outcome.max_memory_kb,
+        outcome.score,
+        outcome.max_score
     );
     Ok(true)
 }

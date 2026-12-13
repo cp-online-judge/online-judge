@@ -1,23 +1,60 @@
 {% extends "base.html" %}
-{% block title %}Bài nộp của tôi{% endblock %}
+{% block title %}Tất cả bài nộp{% endblock %}
 {% block nav_auth %}
     <span>Xin chào, <strong>{{ current_user.username }}</strong></span> |
     <a href="/logout">Đăng xuất</a>
 {% endblock %}
 {% block content %}
-<h1>Bài nộp của tôi</h1>
+<h1>Tất cả bài nộp</h1>
+<form method="GET" action="/submissions" id="filter-form" style="margin-bottom: 20px; display: flex; gap: 12px; align-items: flex-end;">
+    <div>
+        <label style="display:block; font-size:0.85em; color:#666;">User</label>
+        <input type="text" name="user" value="{% if let Some(user) = current_user_filter %}{{ user }}{% endif %}" placeholder="Username...">
+    </div>
+    <div>
+        <label style="display:block; font-size:0.85em; color:#666;">Problem</label>
+        <input type="text" name="problem" value="{% if let Some(problem) = current_problem_filter %}{{ problem }}{% endif %}" placeholder="Slug (vd: a-plus-b)...">
+    </div>
+    <div>
+        <label style="display:block; font-size:0.85em; color:#666;">Sắp xếp</label>
+        <select name="sort">
+            <option value="newest" {% if current_sort == "newest" %}selected{% endif %}>Mới nhất</option>
+            <option value="time" {% if current_sort == "time" %}selected{% endif %}>Thời gian (tăng dần)</option>
+            <option value="memory" {% if current_sort == "memory" %}selected{% endif %}>Bộ nhớ (tăng dần)</option>
+        </select>
+    </div>
+    <button type="submit">Lọc</button>
+    <a href="/submissions" style="margin-left: 8px; font-size: 0.9em;">Xoá lọc</a>
+</form>
+<script>
+document.getElementById('filter-form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const params = new URLSearchParams();
+    const user = this.querySelector('input[name="user"]').value.trim();
+    const problem = this.querySelector('input[name="problem"]').value.trim();
+    const sort = this.querySelector('select[name="sort"]').value;
+
+    if (user) params.append('user', user);
+    if (problem) params.append('problem', problem);
+    if (sort && sort !== 'newest') params.append('sort', sort);
+
+    window.location.href = '/submissions' + (params.toString() ? '?' + params.toString() : '');
+});
+</script>
 <p>Tổng cộng: <strong>{{ total }}</strong> bài nộp</p>
 
 {% if items.is_empty() %}
-<p>Bạn chưa nộp bài nào. <a href="/">Xem danh sách problems</a>.</p>
+<p>Không tìm thấy bài nộp phù hợp.</p>
 {% else %}
 <table>
     <thead>
         <tr>
             <th>#</th>
+            <th>User</th>
             <th>Problem</th>
             <th>Ngôn ngữ</th>
             <th>Kết quả</th>
+            <th>Điểm</th>
             <th>Thời gian</th>
             <th>Bộ nhớ</th>
             <th>Nộp lúc</th>
@@ -26,10 +63,12 @@
     <tbody>
     {% for s in items %}
         <tr>
-            <td><a href="/submissions/{{ s.id }}">#{{ s.id }}</a></td>
-            <td><a href="/problems/{{ s.problem_slug }}">{{ s.problem_title }}</a></td>
+            <td><a href="/submission/{{ s.id }}">#{{ s.id }}</a></td>
+            <td>{{ s.username }}</td>
+            <td><a href="/problem/{{ s.problem_slug }}">{{ s.problem_title }}</a></td>
             <td>{{ s.language }}</td>
             <td><span class="verdict verdict-{{ s.verdict_class }}">{{ s.verdict_display }}</span></td>
+            <td>{{ s.score }}</td>
             <td>{{ s.time_display }}</td>
             <td>{{ s.memory_display }}</td>
             <td>{{ s.created_at_str }}</td>
@@ -40,11 +79,11 @@
 
 <div class="pagination">
     {% if has_prev %}
-        <a href="/submissions?page={{ page - 1 }}">← Trang trước</a>
+        <a href="{{ prev_url }}">← Trang trước</a>
     {% endif %}
     <span>Trang {{ page }} / {{ total_pages }}</span>
     {% if has_next %}
-        <a href="/submissions?page={{ page + 1 }}">Trang sau →</a>
+        <a href="{{ next_url }}">Trang sau →</a>
     {% endif %}
 </div>
 {% endif %}

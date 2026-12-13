@@ -2,6 +2,7 @@
 //! Dùng runtime query_as (không macro) để không cần DATABASE_URL lúc compile.
 
 use chrono::{DateTime, Utc};
+use sqlx::AssertSqlSafe;
 use sqlx::Row;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
@@ -71,7 +72,8 @@ pub async fn find_user_by_username(
 pub async fn list_problems(pool: &PgPool) -> Result<Vec<Problem>, sqlx::Error> {
     sqlx::query_as::<_, Problem>(
         "SELECT id, slug, title, statement, time_limit_ms, memory_limit_kb,
-                output_limit_kb, comparator, float_abs_eps, float_rel_eps, created_at
+                output_limit_kb, comparator, float_abs_eps, float_rel_eps,
+                visibility, owner_id, created_at
          FROM problems ORDER BY id",
     )
     .fetch_all(pool)
@@ -84,7 +86,8 @@ pub async fn find_problem_by_slug(
 ) -> Result<Option<Problem>, sqlx::Error> {
     sqlx::query_as::<_, Problem>(
         "SELECT id, slug, title, statement, time_limit_ms, memory_limit_kb,
-                output_limit_kb, comparator, float_abs_eps, float_rel_eps, created_at
+                output_limit_kb, comparator, float_abs_eps, float_rel_eps,
+                visibility, owner_id, created_at
          FROM problems WHERE slug = $1",
     )
     .bind(slug)
@@ -134,7 +137,7 @@ pub async fn list_submissions(
     limit: i64,
 ) -> Result<Vec<Submission>, sqlx::Error> {
     sqlx::query_as::<_, Submission>(
-        "SELECT id, user_id, problem_id, language, source_code, verdict, score,
+        "SELECT id, user_id, problem_id, language, source_code, verdict, status, current_test, score,
                 time_sec, memory_kb, message, judged_at, created_at
          FROM submissions ORDER BY id DESC LIMIT $1",
     )
@@ -147,7 +150,7 @@ pub async fn find_submission_by_id(
     id: i64,
 ) -> Result<Option<Submission>, sqlx::Error> {
     sqlx::query_as::<_, Submission>(
-        "SELECT id, user_id, problem_id, language, source_code, verdict, score,
+        "SELECT id, user_id, problem_id, language, source_code, verdict, status, current_test, score,
                 time_sec, memory_kb, message, judged_at, created_at
          FROM submissions WHERE id = $1",
     )
@@ -161,7 +164,8 @@ pub async fn find_problem_by_id(
 ) -> Result<Option<Problem>, sqlx::Error> {
     sqlx::query_as::<_, Problem>(
         "SELECT id, slug, title, statement, time_limit_ms, memory_limit_kb,
-                output_limit_kb, comparator, float_abs_eps, float_rel_eps, created_at
+                output_limit_kb, comparator, float_abs_eps, float_rel_eps,
+                visibility, owner_id, created_at
          FROM problems WHERE id = $1",
     )
     .bind(id)
@@ -303,46 +307,80 @@ pub async fn cleanup_unverified_users(
 // ============================================================
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct SubmissionListRow {
+pub struct SubmissionFilterRow {
     pub id: i64,
+    pub username: String,
     pub problem_slug: String,
     pub problem_title: String,
     pub language: String,
     pub verdict: Option<String>,
+    pub score: i32,
     pub time_sec: Option<f64>,
     pub memory_kb: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
-pub async fn count_user_submissions(pool: &PgPool, user_id: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::bigint FROM submissions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(pool)
-        .await
+pub async fn count_submissions_filtered(
+    pool: &PgPool,
+    user_filter: Option<&str>,
+    problem_filter: Option<&str>,
+    viewer_id: i64,
+    viewer_role: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*)::bigint FROM submissions s
+         JOIN users u ON u.id = s.user_id
+         JOIN problems p ON p.id = s.problem_id
+         WHERE ($1::text IS NULL OR u.username = $1)
+           AND ($2::text IS NULL OR p.slug = $2)
+           AND (s.user_id = $3 OR p.visibility = 'public'
+                OR p.owner_id = $3 OR $4 = 'admin')",
+    )
+    .bind(user_filter)
+    .bind(problem_filter)
+    .bind(viewer_id)
+    .bind(viewer_role)
+    .fetch_one(pool)
+    .await
 }
 
-pub async fn list_user_submissions(
+pub async fn list_submissions_filtered(
     pool: &PgPool,
-    user_id: i64,
+    user_filter: Option<&str>,
+    problem_filter: Option<&str>,
+    sort: &str,
     limit: i64,
     offset: i64,
-) -> Result<Vec<SubmissionListRow>, sqlx::Error> {
-    sqlx::query_as::<_, SubmissionListRow>(
-        "SELECT s.id,
-                p.slug  AS problem_slug,
-                p.title AS problem_title,
-                s.language, s.verdict, s.time_sec, s.memory_kb, s.created_at
+    viewer_id: i64,
+    viewer_role: &str,
+) -> Result<Vec<SubmissionFilterRow>, sqlx::Error> {
+    let order = match sort {
+        "time" => "s.time_sec ASC NULLS LAST",
+        "memory" => "s.memory_kb ASC NULLS LAST",
+        _ => "s.id DESC",
+    };
+    let sql = format!(
+        "SELECT s.id, u.username, p.slug AS problem_slug, p.title AS problem_title,
+                s.language, s.verdict, s.score, s.time_sec, s.memory_kb, s.created_at
          FROM submissions s
+         JOIN users u ON u.id = s.user_id
          JOIN problems p ON p.id = s.problem_id
-         WHERE s.user_id = $1
-         ORDER BY s.id DESC
-         LIMIT $2 OFFSET $3",
-    )
-    .bind(user_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await
+         WHERE ($1::text IS NULL OR u.username = $1)
+           AND ($2::text IS NULL OR p.slug = $2)
+           AND (s.user_id = $3 OR p.visibility = 'public'
+                OR p.owner_id = $3 OR $4 = 'admin')
+         ORDER BY {order}
+         LIMIT $5 OFFSET $6"
+    );
+    sqlx::query_as::<_, SubmissionFilterRow>(AssertSqlSafe(sql))
+        .bind(user_filter)
+        .bind(problem_filter)
+        .bind(viewer_id)
+        .bind(viewer_role)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -353,8 +391,10 @@ pub struct SubmissionFull {
     pub problem_slug: String,
     pub problem_title: String,
     pub language: String,
-    pub source_code: String,
+    pub source_code: Option<String>,
     pub verdict: Option<String>,
+    pub status: String,
+    pub current_test: i32,
     pub score: i32,
     pub time_sec: Option<f64>,
     pub memory_kb: Option<i64>,
@@ -371,7 +411,7 @@ pub async fn find_submission_full(
         "SELECT s.id, s.user_id, s.problem_id,
                 p.slug  AS problem_slug,
                 p.title AS problem_title,
-                s.language, s.source_code, s.verdict, s.score,
+                s.language, s.source_code, s.verdict, s.status, s.current_test, s.score,
                 s.time_sec, s.memory_kb, s.message, s.judged_at, s.created_at
          FROM submissions s
          JOIN problems p ON p.id = s.problem_id
@@ -380,4 +420,208 @@ pub async fn find_submission_full(
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SubmissionTestResult {
+    pub test_index: i32,
+    pub verdict: String,
+    pub time_sec: f64,
+    pub memory_kb: i64,
+    pub score: i32,
+    pub max_score: i32,
+    pub message: Option<String>,
+}
+
+pub async fn get_submission_test_results(
+    pool: &PgPool,
+    submission_id: i64,
+) -> Result<Vec<SubmissionTestResult>, sqlx::Error> {
+    sqlx::query_as::<_, SubmissionTestResult>(
+        "SELECT test_index, verdict, time_sec, memory_kb, score, max_score, message
+         FROM submission_test_results
+         WHERE submission_id = $1
+         ORDER BY test_index ASC",
+    )
+    .bind(submission_id)
+    .fetch_all(pool)
+    .await
+}
+
+// ============================================================
+// Problem list views
+// ============================================================
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProblemListItem {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub visibility: String,
+    pub owner_id: Option<i64>,
+    pub time_limit_ms: i32,
+    pub memory_limit_kb: i32,
+    pub ac_count: i64,
+    pub total_count: i64,
+}
+
+const PROBLEM_LIST_SELECT: &str = "
+    SELECT p.id, p.slug, p.title, p.visibility, p.owner_id,
+           p.time_limit_ms, p.memory_limit_kb,
+           (SELECT COUNT(*) FROM submissions s
+              WHERE s.problem_id = p.id AND s.verdict = 'AC')::bigint AS ac_count,
+           (SELECT COUNT(*) FROM submissions s
+              WHERE s.problem_id = p.id)::bigint AS total_count
+    FROM problems p";
+
+pub async fn list_public_problems(pool: &PgPool) -> Result<Vec<ProblemListItem>, sqlx::Error> {
+    let sql = format!("{PROBLEM_LIST_SELECT} WHERE p.visibility = 'public' ORDER BY p.id DESC");
+    sqlx::query_as::<_, ProblemListItem>(AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn list_problems_owned_by(
+    pool: &PgPool,
+    owner_id: i64,
+) -> Result<Vec<ProblemListItem>, sqlx::Error> {
+    let sql = format!("{PROBLEM_LIST_SELECT} WHERE p.owner_id = $1 ORDER BY p.id DESC");
+    sqlx::query_as::<_, ProblemListItem>(AssertSqlSafe(sql))
+        .bind(owner_id)
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn list_all_problems(pool: &PgPool) -> Result<Vec<ProblemListItem>, sqlx::Error> {
+    let sql = format!("{PROBLEM_LIST_SELECT} ORDER BY p.id DESC");
+    sqlx::query_as::<_, ProblemListItem>(AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await
+}
+
+// ============================================================
+// Permission helpers
+// ============================================================
+
+pub async fn user_has_accepted(
+    pool: &PgPool,
+    user_id: i64,
+    problem_id: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM submissions
+            WHERE user_id = $1 AND problem_id = $2 AND verdict = 'AC'
+         )",
+    )
+    .bind(user_id)
+    .bind(problem_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Whether a viewer can access a problem statement.
+pub fn can_access_problem(problem: &Problem, viewer_id: Option<i64>, viewer_role: &str) -> bool {
+    if problem.visibility == "public" {
+        return true;
+    }
+    let Some(user_id) = viewer_id else {
+        return false;
+    };
+    viewer_role == "admin" || problem.owner_id == Some(user_id)
+}
+
+// ============================================================
+// Problem submissions
+// ============================================================
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProblemSubmissionRow {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub language: String,
+    pub verdict: Option<String>,
+    pub time_sec: Option<f64>,
+    pub memory_kb: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn count_problem_submissions(
+    pool: &PgPool,
+    problem_id: i64,
+    only_user: Option<i64>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*)::bigint FROM submissions
+         WHERE problem_id = $1
+           AND ($2::bigint IS NULL OR user_id = $2)",
+    )
+    .bind(problem_id)
+    .bind(only_user)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn list_problem_submissions(
+    pool: &PgPool,
+    problem_id: i64,
+    only_user: Option<i64>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ProblemSubmissionRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProblemSubmissionRow>(
+        "SELECT s.id, s.user_id, u.username,
+                s.language, s.verdict, s.time_sec, s.memory_kb, s.created_at
+         FROM submissions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.problem_id = $1
+           AND ($2::bigint IS NULL OR s.user_id = $2)
+         ORDER BY s.id DESC
+         LIMIT $3 OFFSET $4",
+    )
+    .bind(problem_id)
+    .bind(only_user)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+// ============================================================
+// Submission access levels
+// ============================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionAccess {
+    /// Full access to source code, message, verdict, and timing.
+    Full,
+    /// Access to verdict, timing, memory, and score only.
+    SummaryOnly,
+    /// No access.
+    Denied,
+}
+
+pub async fn submission_access(
+    pool: &PgPool,
+    viewer_id: i64,
+    viewer_role: &str,
+    sub_owner_id: i64,
+    problem: &Problem,
+) -> Result<SubmissionAccess, sqlx::Error> {
+    if sub_owner_id == viewer_id || viewer_role == "admin" {
+        return Ok(SubmissionAccess::Full);
+    }
+    if problem.owner_id == Some(viewer_id) {
+        return Ok(SubmissionAccess::Full);
+    }
+    if problem.visibility == "public" {
+        let has_ac = user_has_accepted(pool, viewer_id, problem.id).await?;
+        return Ok(if has_ac {
+            SubmissionAccess::Full
+        } else {
+            SubmissionAccess::SummaryOnly
+        });
+    }
+    Ok(SubmissionAccess::Denied)
 }

@@ -143,7 +143,8 @@ impl Sandbox {
 
     pub fn init(&mut self) -> Result<(), SandboxError> {
         let out = Command::new("isolate")
-            .args(["--init", &format!("--box-id={}", self.box_id)])
+            .args(["--init", "--wait"])
+            .arg(format!("--box-id={}", self.box_id))
             .output()?;
         if !out.status.success() {
             return Err(SandboxError::Isolate(format!(
@@ -161,6 +162,41 @@ impl Sandbox {
         self.box_root = Some(PathBuf::from(path).join("box"));
         self.initialized = true;
         Ok(())
+    }
+
+    pub fn init_with_retry(&mut self) -> Result<(), SandboxError> {
+        let mut attempt = 0;
+        loop {
+            match self.init() {
+                Ok(()) => return Ok(()),
+                Err(error) if attempt == 2 => return Err(error),
+                Err(error) => {
+                    tracing::warn!(
+                        "isolate init attempt {} failed: {error} — cleaning up and retrying",
+                        attempt + 1
+                    );
+                    match Command::new("isolate")
+                        .args(["--cleanup", "--wait"])
+                        .arg(format!("--box-id={}", self.box_id))
+                        .output()
+                    {
+                        Ok(output) if !output.status.success() => {
+                            tracing::warn!(
+                                "isolate cleanup before retry failed (exit {:?}): {}",
+                                output.status.code(),
+                                String::from_utf8_lossy(&output.stderr).trim()
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(cleanup_error) => {
+                            tracing::warn!("could not run isolate cleanup before retry: {cleanup_error}");
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    attempt += 1;
+                }
+            }
+        }
     }
 
     pub fn copy_in(&self, host_path: &Path, box_path: &str) -> Result<(), SandboxError> {
@@ -233,6 +269,7 @@ impl Sandbox {
 
         let mut cmd = Command::new("isolate");
         cmd.arg("--run")
+            .arg("--wait")
             .arg(format!("--box-id={}", self.box_id))
             .arg(format!("--time={:.3}", cfg.time_limit_sec))
             .arg(format!("--mem={}", cfg.memory_limit_kb))
@@ -284,7 +321,8 @@ impl Sandbox {
             return Ok(());
         }
         let out = Command::new("isolate")
-            .args(["--cleanup", &format!("--box-id={}", self.box_id)])
+            .args(["--cleanup", "--wait"])
+            .arg(format!("--box-id={}", self.box_id))
             .output()?;
         self.initialized = false;
         self.box_root = None;

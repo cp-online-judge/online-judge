@@ -6,7 +6,7 @@ Online Judge viết bằng Rust, dùng `isolate` để sandbox code người dù
 
 - ✅ Chấm C, C++, Rust (Python đang phát triển)
 - ✅ 9 verdict: AC, WA, TLE, MLE, OLE, RTE, IR, CE, IE
-- ✅ Sandbox qua `isolate` (IOI)
+- ✅ Sandbox qua [isolate](https://github.com/ioi/isolate) ([IOI](https://github.com/ioi))
 - ✅ Multi-worker chấm song song (Postgres `SKIP LOCKED`)
 - ✅ HTTP API (axum) + JWT auth
 - ✅ Detect phần cứng (CPU P/E-core, RAM, nhiệt độ)
@@ -15,8 +15,8 @@ Online Judge viết bằng Rust, dùng `isolate` để sandbox code người dù
 
 - Rust ≥ 1.85
 - Postgres 18+ (Docker hoặc native)
-- `isolate` (https://github.com/ioi/isolate)
-- Linux (isolate cần namespace + cgroup)
+- [isolate](https://github.com/ioi/isolate)
+- Linux ([isolate](https://github.com/ioi/isolate) cần namespace + cgroup)
 
 ## Cài đặt nhanh
 

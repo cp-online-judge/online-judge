@@ -1,12 +1,15 @@
 mod api;
 mod auth;
+mod captcha;   
 mod config;
 mod db;
+mod email;     
 mod hardware_detection;
 mod judge;
 mod models;
 mod sandbox;
 mod server;
+mod web;       
 mod worker;
 
 #[tokio::main]

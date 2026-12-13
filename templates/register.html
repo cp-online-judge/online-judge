@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Đăng ký{% endblock %}
+{% block content %}
+<h1>Đăng ký</h1>
+{% if let Some(e) = error %}<p style="color:red">{{ e }}</p>{% endif %}
+<form method="post" action="/register">
+    <p><input name="username" placeholder="Username" required></p>
+    <p><input name="email" type="email" placeholder="Email" required></p>
+    <p><input name="password" type="password" placeholder="Password" required></p>
+    {% for p in captcha_chain %}
+        {% if p == "turnstile" %}
+            <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+        {% else if p == "recaptcha" %}
+            <div class="g-recaptcha" data-sitekey="{{ recaptcha_site_key }}"></div>
+        {% else if p == "hcaptcha" %}
+            <div class="h-captcha" data-sitekey="{{ hcaptcha_site_key }}"></div> 
+        {% endif %}
+    {% endfor %}
+    <p><button type="submit">Đăng ký</button></p>
+</form>
+{% endblock %}

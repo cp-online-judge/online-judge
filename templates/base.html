@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>{% block title %}CP OJ{% endblock %}</title>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+    <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+</head>
+<body>
+    <nav><a href="/">Home</a> | <a href="/login">Login</a> | <a href="/register">Register</a></nav>
+    <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

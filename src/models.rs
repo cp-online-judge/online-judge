@@ -11,6 +11,7 @@ pub struct User {
     pub email: String,
     pub password_hash: String,
     pub role: String,
+    pub email_verified: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -29,9 +30,12 @@ pub struct Problem {
     pub created_at: DateTime<Utc>,
 }
 
+
 #[derive(Debug, Clone, FromRow)]
 pub struct TestCase {
+    #[allow(dead_code)] // DB có, worker không cần
     pub id: i64,
+    #[allow(dead_code)]
     pub problem_id: i64,
     pub ordinal: i32,
     pub input: String,

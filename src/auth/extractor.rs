@@ -23,25 +23,33 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let header = parts
+        // 1. Thử Authorization header
+        let token_from_header = parts
             .headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "));
+
+        // 2. Fallback: cookie "token=..."
+        let token_from_cookie = parts
+            .headers
+            .get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| {
+                s.split(';')
+                    .map(str::trim)
+                    .find_map(|kv| kv.strip_prefix("token="))
+            });
+
+        let token = token_from_header
+            .or(token_from_cookie)
             .ok_or((
                 StatusCode::UNAUTHORIZED,
-                "thiếu Authorization header".to_string(),
+                "thiếu Authorization header hoặc cookie token".to_string(),
             ))?;
 
-        let token = header.strip_prefix("Bearer ").ok_or((
-            StatusCode::UNAUTHORIZED,
-            "Authorization phải có format 'Bearer <token>'".to_string(),
-        ))?;
-
         let claims = decode_token(&state.jwt_secret, token).map_err(|e| {
-            (
-                StatusCode::UNAUTHORIZED,
-                format!("token không hợp lệ: {e}"),
-            )
+            (StatusCode::UNAUTHORIZED, format!("token không hợp lệ: {e}"))
         })?;
 
         Ok(AuthUser {

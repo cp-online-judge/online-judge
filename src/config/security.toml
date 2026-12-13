@@ -1,0 +1,13 @@
+[default_policy]
+captcha_chain = ["turnstile"]
+require_email_verification = false
+
+[actions.register]
+captcha_chain = ["recaptcha", "turnstile"]  # thử reCAPTCHA, fallback Turnstile
+require_email_verification = true
+
+[actions.login]
+captcha_chain = ["turnstile"]
+
+[actions.submit]
+captcha_chain = ["none"]  # không yêu cầu captcha

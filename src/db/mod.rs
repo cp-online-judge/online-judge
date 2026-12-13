@@ -26,6 +26,13 @@ pub async fn connect(cfg: &DbConfig) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
         .max_connections(10)
         .acquire_timeout(std::time::Duration::from_secs(5))
+        .after_connect(|conn, _meta| {
+            Box::pin(async move {
+                // Ép mọi connection mới dùng UTC
+                sqlx::query("SET TIME ZONE 'UTC'").execute(conn).await?;
+                Ok(())
+            })
+        })
         .connect_with(opts)
         .await
 }
@@ -36,7 +43,7 @@ pub async fn connect(cfg: &DbConfig) -> Result<PgPool, sqlx::Error> {
 
 pub async fn list_users(pool: &PgPool) -> Result<Vec<User>, sqlx::Error> {
     sqlx::query_as::<_, User>(
-        "SELECT id, username, email, password_hash, role, created_at
+        "SELECT id, username, email, password_hash, role, email_verified, created_at
          FROM users ORDER BY id",
     )
     .fetch_all(pool)
@@ -48,7 +55,7 @@ pub async fn find_user_by_username(
     username: &str,
 ) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as::<_, User>(
-        "SELECT id, username, email, password_hash, role, created_at
+        "SELECT id, username, email, password_hash, role, email_verified, created_at
          FROM users WHERE username = $1",
     )
     .bind(username)
@@ -175,6 +182,28 @@ pub async fn create_user(
     .bind(email)
     .bind(password_hash)
     .bind(role)
+    .fetch_one(pool)
+    .await?;
+    Ok(row.get::<i64, _>("id"))
+}
+
+pub async fn create_user_full(
+    pool: &PgPool,
+    username: &str,
+    email: &str,
+    password_hash: &str,
+    role: &str,
+    email_verified: bool,
+) -> Result<i64, sqlx::Error> {
+    let row = sqlx::query(
+        "INSERT INTO users (username, email, password_hash, role, email_verified)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    )
+    .bind(username)
+    .bind(email)
+    .bind(password_hash)
+    .bind(role)
+    .bind(email_verified)
     .fetch_one(pool)
     .await?;
     Ok(row.get::<i64, _>("id"))

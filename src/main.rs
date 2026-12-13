@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod captcha;   
+mod cleanup;
 mod config;
 mod db;
 mod email;     
@@ -32,6 +33,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "db" => db_smoke_test().await?,
         "serve" => {
             let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+
+            let ttl: i64 = std::env::var("UNVERIFIED_TTL_MINUTES")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(30);
+
+            tokio::spawn(async move {
+                if let Err(e) = cleanup::run(ttl).await {
+                    tracing::error!("cleanup task exit: {e}");
+                }
+            });
+
             server::run(&bind).await?;
         }
         "worker" => {

@@ -208,3 +208,91 @@ pub async fn create_user_full(
     .await?;
     Ok(row.get::<i64, _>("id"))
 }
+
+pub async fn find_user_by_id(
+    pool: &PgPool,
+    id: i64,
+) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, username, email, password_hash, role, email_verified, created_at
+         FROM users WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn find_user_by_email(
+    pool: &PgPool,
+    email: &str,
+) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, username, email, password_hash, role, email_verified, created_at
+         FROM users WHERE email = $1",
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn set_email_verified(
+    pool: &PgPool,
+    user_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET email_verified = true
+         WHERE id = $1 AND email_verified = false",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Cập nhật password cho user CHƯA verify.
+/// Trả false nếu user đã verify (không cho ghi đè).
+pub async fn update_unverified_password(
+    pool: &PgPool,
+    user_id: i64,
+    new_password_hash: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET password_hash = $1, email_verified = false
+         WHERE id = $2 AND email_verified = false",
+    )
+    .bind(new_password_hash)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Xoá user CHƯA verify. Trả false nếu đã verify.
+pub async fn delete_unverified_user(
+    pool: &PgPool,
+    user_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM users WHERE id = $1 AND email_verified = false",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+/// Xoá user chưa verify quá TTL. Trả về danh sách user đã xoá.
+pub async fn cleanup_unverified_users(
+    pool: &PgPool,
+    ttl_minutes: i64,
+) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (i64, String, String)>(
+        "DELETE FROM users
+         WHERE email_verified = false
+           AND created_at < now() - ($1::int * interval '1 minute')
+         RETURNING id, username, email",
+    )
+    .bind(ttl_minutes as i32)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    container_name: oj-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${DATABASE_PORT}:5432"
+    volumes:
+      - oj-pgdata:/var/lib/postgresql  
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  oj-pgdata:

@@ -142,7 +142,13 @@ impl Sandbox {
     }
 
     pub fn init(&mut self) -> Result<(), SandboxError> {
-        let out = Command::new("isolate")
+        let mut cmd = Command::new("isolate");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let out = cmd
             .args(["--init", "--wait"])
             .arg(format!("--box-id={}", self.box_id))
             .output()?;
@@ -175,7 +181,13 @@ impl Sandbox {
                         "isolate init attempt {} failed: {error} — cleaning up and retrying",
                         attempt + 1
                     );
-                    match Command::new("isolate")
+                    let mut cmd = Command::new("isolate");
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::CommandExt;
+                        cmd.process_group(0);
+                    }
+                    match cmd
                         .args(["--cleanup", "--wait"])
                         .arg(format!("--box-id={}", self.box_id))
                         .output()
@@ -268,6 +280,11 @@ impl Sandbox {
         ));
 
         let mut cmd = Command::new("isolate");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.arg("--run")
             .arg("--wait")
             .arg(format!("--box-id={}", self.box_id))
@@ -320,7 +337,13 @@ impl Sandbox {
         if !self.initialized {
             return Ok(());
         }
-        let out = Command::new("isolate")
+        let mut cmd = Command::new("isolate");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let out = cmd
             .args(["--cleanup", "--wait"])
             .arg(format!("--box-id={}", self.box_id))
             .output()?;

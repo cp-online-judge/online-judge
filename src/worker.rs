@@ -77,7 +77,13 @@ async fn worker_loop(
     let box_id = worker_id;
 
     // Cleanup box rác từ lần crash trước
-    let _ = std::process::Command::new("isolate")
+    let mut cleanup_cmd = std::process::Command::new("isolate");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cleanup_cmd.process_group(0);
+    }
+    let _ = cleanup_cmd
         .args(["--cleanup", "--wait"])
         .arg(format!("--box-id={box_id}"))
         .output();

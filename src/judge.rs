@@ -362,6 +362,12 @@ fn compile(lang: Language, work: &Path) -> Result<(), String> {
     let mut cmd = Command::new(&compiler);
     cmd.args(&args).current_dir(work);
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
     // rustup proxy cần HOME trỏ về user thật khi chạy qua sudo
     if prog == "rustc" {
         if let Ok(sudo_user) = std::env::var("SUDO_USER") {

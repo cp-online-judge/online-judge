@@ -26,8 +26,7 @@
 
 <h3>Nộp bài</h3>
 {% if is_logged_in %}
-<form method="post" action="/api/submissions" id="submit-form">
-    <input type="hidden" name="problem_slug" value="{{ slug }}">
+<form method="post" action="/problem/{{ slug }}/submit" id="submit-form">
     <p><label>Ngôn ngữ:
         <select name="language" required>
             <option value="cpp">C++</option>
@@ -38,7 +37,6 @@
     <p><textarea name="source_code" rows="20" cols="80" placeholder="Paste code ở đây..." required style="font-family:monospace"></textarea></p>
     <p><button type="submit">Nộp</button></p>
 </form>
-<p style="font-size:0.9em;color:#6b7280">API: <code>POST /api/submissions</code> với JSON</p>
 {% else %}
 <p><a href="/login">Đăng nhập</a> để nộp bài.</p>
 {% endif %}

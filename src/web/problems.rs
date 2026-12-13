@@ -1,13 +1,20 @@
 //! Public problem index and problem details.
 
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Form, Path, State};
 use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use serde::Deserialize;
 
 use crate::api::AppState;
 use crate::db;
-use crate::web::extractor::{UserLite, WebAuthOptional};
+use crate::web::extractor::{UserLite, WebAuth, WebAuthOptional};
+
+#[derive(Deserialize)]
+pub struct SubmitForm {
+    pub language: String,
+    pub source_code: String,
+}
 
 #[derive(Template)]
 #[template(path = "index.html")]
@@ -161,4 +168,69 @@ pub async fn detail(
         is_logged_in: viewer.is_some(),
     };
     Ok(Html(template.render().unwrap_or_default()))
+}
+
+pub async fn submit(
+    State(state): State<AppState>,
+    auth: WebAuth,
+    Path(slug): Path<String>,
+    Form(form): Form<SubmitForm>,
+) -> Result<Redirect, Response> {
+    let problem = match db::find_problem_by_slug(&state.pool, &slug).await {
+        Ok(Some(problem)) => problem,
+        Ok(None) => {
+            return Err((StatusCode::NOT_FOUND, "Problem không tồn tại").into_response());
+        }
+        Err(error) => {
+            tracing::error!("find_problem_by_slug for submission: {error}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "DB error").into_response());
+        }
+    };
+
+    if !db::can_access_problem(&problem, Some(auth.id), &auth.role) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Không có quyền nộp bài cho problem này",
+        )
+            .into_response());
+    }
+
+    let language = form.language.to_lowercase();
+    if !matches!(
+        language.as_str(),
+        "cpp" | "c++" | "cxx" | "c" | "rust" | "rs" | "python" | "py"
+    ) {
+        return Err((StatusCode::BAD_REQUEST, "Ngôn ngữ không được hỗ trợ").into_response());
+    }
+    if form.source_code.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Source code không được để trống").into_response());
+    }
+    if form.source_code.len() > 256 * 1024 {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "Source code vượt quá 256KB").into_response());
+    }
+
+    match db::create_submission(
+        &state.pool,
+        auth.id,
+        problem.id,
+        &language,
+        &form.source_code,
+    )
+    .await
+    {
+        Ok(submission_id) => {
+            tracing::info!(
+                "web submit: user={} problem={} lang={} submission={}",
+                auth.username,
+                slug,
+                language,
+                submission_id
+            );
+            Ok(Redirect::to(&format!("/submission/{submission_id}")))
+        }
+        Err(error) => {
+            tracing::error!("create submission from web: {error}");
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "Lỗi hệ thống").into_response())
+        }
+    }
 }

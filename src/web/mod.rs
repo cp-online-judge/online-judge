@@ -6,8 +6,8 @@ pub mod problem_submissions;
 pub mod problems;
 pub mod submissions;
 
-use axum::routing::get;
 use axum::Router;
+use axum::routing::{get, post};
 
 use crate::api::AppState;
 
@@ -21,6 +21,7 @@ pub fn router() -> Router<AppState> {
             get(problem_submissions::list),
         )
         .route("/problem/{slug}", get(problems::detail))
+        .route("/problem/{slug}/submit", post(problems::submit))
         .route(
             "/problem/{slug}/submissions",
             get(problem_submissions::list),

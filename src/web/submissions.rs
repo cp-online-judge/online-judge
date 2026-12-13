@@ -71,7 +71,7 @@ pub struct SubmissionDetailTemplate {
     pub judged_at_str: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TestCaseView {
     pub index: i32,
     pub verdict: String,
@@ -361,6 +361,20 @@ pub async fn detail(
     } else {
         Vec::new()
     };
+    let (v_display, v_class) = if let Some(verdict) = &submission.verdict {
+        (
+            verdict_display(Some(verdict)),
+            verdict_class(Some(verdict)),
+        )
+    } else {
+        let display = match submission.status.as_str() {
+            "compiling" => "Compiling",
+            "running" => "Running",
+            _ => "In Queue",
+        };
+        (display.to_string(), "pending".to_string())
+    };
+
     let template = SubmissionDetailTemplate {
         current_user: UserLite {
             id: auth.id,
@@ -371,8 +385,8 @@ pub async fn detail(
         problem_slug: submission.problem_slug,
         problem_title: submission.problem_title,
         language: submission.language,
-        verdict_display: verdict_display(submission.verdict.as_deref()),
-        verdict_class: verdict_class(submission.verdict.as_deref()),
+        verdict_display: v_display,
+        verdict_class: v_class,
         has_verdict: submission.verdict.is_some(),
         time_display: fmt_time(submission.time_sec),
         memory_display: fmt_mem(submission.memory_kb),
@@ -405,6 +419,7 @@ pub struct StatusResponse {
     pub time_sec: Option<f64>,
     pub memory_kb: Option<i64>,
     pub score: i32,
+    pub tests: Vec<TestCaseView>,
 }
 
 pub async fn status(
@@ -445,6 +460,29 @@ pub async fn status(
         return Err(StatusCode::FORBIDDEN);
     }
 
+    let tests = if access == db::SubmissionAccess::Full {
+        db::get_submission_test_results(&state.pool, submission.id)
+            .await
+            .map_err(|error| {
+                tracing::error!("get_submission_test_results: {error}");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?
+            .into_iter()
+            .map(|result| TestCaseView {
+                index: result.test_index,
+                verdict_class: verdict_class(Some(&result.verdict)),
+                verdict: result.verdict,
+                time_sec: result.time_sec,
+                memory_kb: result.memory_kb,
+                score: result.score,
+                max_score: result.max_score,
+                message: result.message,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     Ok(Json(StatusResponse {
         verdict: submission.verdict,
         status: submission.status,
@@ -452,5 +490,6 @@ pub async fn status(
         time_sec: submission.time_sec,
         memory_kb: submission.memory_kb,
         score: submission.score,
+        tests,
     }))
 }

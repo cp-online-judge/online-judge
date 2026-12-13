@@ -35,7 +35,6 @@ pub struct JudgeOutcome {
     pub max_time_sec: f64,
     /// Max memory across all tests đã chạy
     pub max_memory_kb: u64,
-    pub tests: Vec<TestResult>,
     pub score: i32,
     pub max_score: i32,
 }
@@ -44,6 +43,7 @@ pub struct JudgeOutcome {
 pub enum JudgeProgress {
     Compiling,
     Running(usize),
+    TestFinished(TestResult),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -429,7 +429,7 @@ pub fn judge(
 ) -> JudgeOutcome {
     let mut max_time_sec: f64 = 0.0;
     let mut max_memory_kb: u64 = 0;
-    let mut test_results = Vec::with_capacity(problem.tests.len());
+    let mut passed_tests = 0;
 
     // helper closure để wrap kết quả
     macro_rules! ret {
@@ -438,7 +438,6 @@ pub fn judge(
                 verdict: $v,
                 max_time_sec,
                 max_memory_kb,
-                tests: test_results,
                 score: 0,
                 max_score: 100,
             }
@@ -608,11 +607,14 @@ pub fn judge(
         } else {
             0
         };
+        if test_score == 1 {
+            passed_tests += 1;
+        }
         if test_score == 0 && matches!(final_verdict, JudgeVerdict::Accepted) {
             final_verdict = current_test_verdict.clone();
         }
         let is_internal_error = matches!(current_test_verdict, JudgeVerdict::InternalError(_));
-        test_results.push(TestResult {
+        let test_result = TestResult {
             index: test_no,
             verdict: current_test_verdict,
             time_sec: result.time_sec,
@@ -620,7 +622,8 @@ pub fn judge(
             score: test_score,
             max_score: 1,
             message: test_message,
-        });
+        };
+        let _ = progress_tx.send(JudgeProgress::TestFinished(test_result));
 
         if is_internal_error {
             let _ = sb.cleanup();
@@ -628,7 +631,6 @@ pub fn judge(
                 verdict: final_verdict,
                 max_time_sec,
                 max_memory_kb,
-                tests: test_results,
                 score: 0,
                 max_score: 100,
             };
@@ -636,11 +638,7 @@ pub fn judge(
     }
 
     let _ = sb.cleanup();
-    let total_tests = test_results.len();
-    let passed_tests = test_results
-        .iter()
-        .filter(|test| test.score == test.max_score)
-        .count();
+    let total_tests = problem.tests.len();
     let score = if total_tests == 0 {
         0
     } else {
@@ -651,7 +649,6 @@ pub fn judge(
         verdict: final_verdict,
         max_time_sec,
         max_memory_kb,
-        tests: test_results,
         score,
         max_score: 100,
     }

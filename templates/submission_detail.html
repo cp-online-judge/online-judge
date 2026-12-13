@@ -11,12 +11,11 @@
 <div style="margin: 20px 0;">
     <h2>Kết quả</h2>
     <p style="font-size: 1.2em;">
-        <span id="verdict" class="verdict verdict-{{ verdict_class }}" style="padding: 4px 12px;">{{ verdict_display }}</span>
+        <span id="verdict-badge" class="verdict verdict-{{ verdict_class }}" style="padding: 4px 12px;">{{ verdict_display }}</span>
     </p>
 
     {% if is_full_view %}
-        {% if !test_results.is_empty() %}
-        <div style="margin-top: 16px; font-family: monospace;">
+        <div id="test-results-container" style="margin-top: 16px; font-family: monospace;">
             {% for t in test_results %}
             <details {% if t.verdict != "AC" %}open{% endif %} style="margin-bottom: 8px; background: #1e1e1e; color: #d4d4d4; padding: 8px; border-radius: 4px;">
                 <summary style="cursor: pointer; font-weight: bold;">
@@ -30,7 +29,6 @@
             </details>
             {% endfor %}
         </div>
-        {% endif %}
     {% endif %}
 
     <div style="margin-top: 24px; font-weight: bold;">
@@ -64,9 +62,43 @@
 </p>
 <script>
 (function poll() {
+    function appendTestResult(container, test) {
+        const details = document.createElement('details');
+        details.open = test.verdict !== "AC";
+        details.style.cssText = "margin-bottom: 8px; background: #1e1e1e; color: #d4d4d4; padding: 8px; border-radius: 4px;";
+
+        const summary = document.createElement('summary');
+        summary.style.cssText = "cursor: pointer; font-weight: bold;";
+
+        const label = document.createElement('span');
+        label.textContent = `Test case #${test.index}: `;
+        summary.appendChild(label);
+
+        const verdict = document.createElement('span');
+        verdict.className = `verdict-${test.verdict_class}`;
+        verdict.textContent = test.verdict;
+        summary.appendChild(verdict);
+
+        const metrics = document.createElement('span');
+        metrics.style.color = "#888";
+        metrics.textContent = ` [${test.time_sec}s, ${Math.floor(test.memory_kb / 1024)}MB] (${test.score}/${test.max_score})`;
+        summary.appendChild(metrics);
+        details.appendChild(summary);
+
+        if (test.message) {
+            const message = document.createElement('pre');
+            message.style.cssText = "margin-top: 8px; padding: 8px; background: #2d2d2d; overflow-x: auto; font-size: 0.85em;";
+            message.textContent = test.message;
+            details.appendChild(message);
+        }
+
+        container.appendChild(details);
+    }
+
     fetch('/submission/{{ id }}/status', { credentials: 'same-origin' })
         .then(r => r.ok ? r.json() : Promise.reject(r.status))
         .then(data => {
+            const badge = document.getElementById('verdict-badge');
             if (data && data.verdict) {
                 location.reload();
             } else {
@@ -76,10 +108,24 @@
                     text = `🏃 Running on test #${data.current_test}...`;
                 }
                 document.getElementById('poll-status').innerText = text;
-                setTimeout(poll, 1000);
+                if (badge) {
+                    if (data.status === "compiling") badge.innerText = "Compiling";
+                    else if (data.status === "running") badge.innerText = "Running";
+                    else badge.innerText = "In Queue";
+                }
+
+                const container = document.getElementById('test-results-container');
+                if (container && Array.isArray(data.tests)) {
+                    const currentCount = container.querySelectorAll('details').length;
+                    for (let i = currentCount; i < data.tests.length; i++) {
+                        appendTestResult(container, data.tests[i]);
+                    }
+                }
+
+                setTimeout(poll, 500);
             }
         })
-        .catch(() => setTimeout(poll, 2000));
+        .catch(() => setTimeout(poll, 1000));
 })();
 </script>
 {% endif %}

@@ -1,6 +1,9 @@
 // src/main.rs
 use std::collections::HashSet;
 use std::fs;
+use std::io::{self, IsTerminal, Write};
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Default)]
 struct CpuInfo {
@@ -361,6 +364,27 @@ fn read_cpu_package_temp() -> Option<f64> {
 // Main
 // ============================================================
 pub fn run() {
+    run_once();
+}
+
+/// Repeatedly redraw the hardware report without adding a new screen of output.
+pub fn run_status() {
+    let interactive = io::stdout().is_terminal();
+    loop {
+        if interactive {
+            print!("\x1B[2J\x1B[H");
+        }
+        run_once();
+        let _ = io::stdout().flush();
+
+        if !interactive {
+            break;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn run_once() {
     let mut info = CpuInfo::default();
 
     // ---------- 1. /proc/cpuinfo ----------

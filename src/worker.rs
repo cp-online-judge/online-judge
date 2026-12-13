@@ -202,6 +202,11 @@ async fn claim_and_judge(
 
     tracing::info!("worker[{worker_id}] → submission {submission_id}");
 
+    sqlx::query("DELETE FROM submission_test_results WHERE submission_id = $1")
+        .bind(submission_id)
+        .execute(pool)
+        .await?;
+
     // ---- Load problem + test cases ----
     let problem_row = match db::find_problem_by_id(pool, problem_id).await? {
         Some(p) => p,
@@ -215,7 +220,6 @@ async fn claim_and_judge(
                     )),
                     max_time_sec: 0.0,
                     max_memory_kb: 0,
-                    tests: Vec::new(),
                     score: 0,
                     max_score: 100,
                 },
@@ -240,7 +244,6 @@ async fn claim_and_judge(
                     verdict: JudgeVerdict::InternalError(e),
                     max_time_sec: 0.0,
                     max_memory_kb: 0,
-                    tests: Vec::new(),
                     score: 0,
                     max_score: 100,
                 },
@@ -256,8 +259,23 @@ async fn claim_and_judge(
     let progress_pool = pool.clone();
     let progress_task = tokio::spawn(async move {
         while let Some(progress) = progress_rx.recv().await {
-            let (status, current_test) = match progress {
-                judge::JudgeProgress::Compiling => ("compiling", 0),
+            match progress {
+                judge::JudgeProgress::Compiling => {
+                    sqlx::query(
+                        "UPDATE submissions
+                         SET status = 'compiling', current_test = 0
+                         WHERE id = $1",
+                    )
+                    .bind(submission_id)
+                    .execute(&progress_pool)
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(
+                            "could not update compiling status for submission {submission_id}: {error}"
+                        );
+                        error
+                    })?;
+                }
                 judge::JudgeProgress::Running(index) => {
                     let current_test = match i32::try_from(index) {
                         Ok(index) => index,
@@ -268,31 +286,79 @@ async fn claim_and_judge(
                             continue;
                         }
                     };
-                    ("running", current_test)
+                    sqlx::query(
+                        "UPDATE submissions
+                         SET status = 'running', current_test = $1
+                         WHERE id = $2",
+                    )
+                    .bind(current_test)
+                    .bind(submission_id)
+                    .execute(&progress_pool)
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(
+                            "could not update running status for submission {submission_id}: {error}"
+                        );
+                        error
+                    })?;
                 }
-            };
+                judge::JudgeProgress::TestFinished(test) => {
+                    let test_index = match i32::try_from(test.index) {
+                        Ok(index) => index,
+                        Err(error) => {
+                            tracing::error!(
+                                "test index out of range for submission {submission_id}: {error}"
+                            );
+                            continue;
+                        }
+                    };
+                    let memory_kb = match i64::try_from(test.memory_kb) {
+                        Ok(memory_kb) => memory_kb,
+                        Err(error) => {
+                            tracing::error!(
+                                "test memory out of range for submission {submission_id}: {error}"
+                            );
+                            continue;
+                        }
+                    };
+                    let verdict = if test.score == test.max_score {
+                        "AC"
+                    } else {
+                        test.verdict.as_str()
+                    };
 
-            if let Err(error) = sqlx::query(
-                "UPDATE submissions SET status = $1, current_test = $2 WHERE id = $3",
-            )
-            .bind(status)
-            .bind(current_test)
-            .bind(submission_id)
-            .execute(&progress_pool)
-            .await
-            {
-                tracing::error!(
-                    "could not update progress for submission {submission_id}: {error}"
-                );
+                    sqlx::query(
+                        "INSERT INTO submission_test_results
+                         (submission_id, test_index, verdict, time_sec, memory_kb, score, max_score, message)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    )
+                    .bind(submission_id)
+                    .bind(test_index)
+                    .bind(verdict)
+                    .bind(test.time_sec)
+                    .bind(memory_kb)
+                    .bind(test.score)
+                    .bind(test.max_score)
+                    .bind(&test.message)
+                    .execute(&progress_pool)
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(
+                            "could not save test {test_index} for submission {submission_id}: {error}"
+                        );
+                        error
+                    })?;
+                }
             }
         }
+        Ok::<(), sqlx::Error>(())
     });
 
     let judge_result = tokio::task::spawn_blocking(move || {
         judge::judge(&source_code, lang, &judge_problem, box_id, progress_tx)
     })
     .await;
-    progress_task.await?;
+    progress_task.await??;
     let outcome = judge_result?;
 
     finalize(pool, submission_id, &outcome, worker_id).await
@@ -326,29 +392,6 @@ async fn finalize(
     .bind(submission_id)
     .execute(&mut *tx)
     .await?;
-
-    sqlx::query("DELETE FROM submission_test_results WHERE submission_id = $1")
-        .bind(submission_id)
-        .execute(&mut *tx)
-        .await?;
-
-    for test in &outcome.tests {
-        sqlx::query(
-            "INSERT INTO submission_test_results
-             (submission_id, test_index, verdict, time_sec, memory_kb, score, max_score, message)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        )
-        .bind(submission_id)
-        .bind(i32::try_from(test.index)?)
-        .bind(test.verdict.as_str())
-        .bind(test.time_sec)
-        .bind(i64::try_from(test.memory_kb)?)
-        .bind(test.score)
-        .bind(test.max_score)
-        .bind(&test.message)
-        .execute(&mut *tx)
-        .await?;
-    }
 
     tx.commit().await?;
 

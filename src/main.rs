@@ -29,6 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match cmd.as_str() {
         "hw" => hardware_detection::run(),
+        "status" => hardware_detection::run_status(),
         "judge" => judge::smoke_test()?,
         "db" => db_smoke_test().await?,
         "serve" => {
@@ -68,6 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!();
             eprintln!("Commands:");
             eprintln!("  hw                  Hardware detection");
+            eprintln!("  status              Live hardware status (refresh every 0.5s)");
             eprintln!("  judge               Judge smoke test (cần sudo)");
             eprintln!("  db                  DB smoke test");
             eprintln!("  serve               HTTP server :8080 (env BIND)");

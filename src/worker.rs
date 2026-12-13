@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::{PgPool, Row};
+use sysinfo::System;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
@@ -89,9 +90,34 @@ async fn worker_loop(
             return;
         }
 
+        let memory_check_shutdown = Arc::clone(&shutdown);
+        match tokio::task::spawn_blocking(move || {
+            wait_for_memory(1024, &memory_check_shutdown)
+        })
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!("worker[{worker_id}] dừng khi chờ RAM");
+                return;
+            }
+            Err(error) => {
+                tracing::error!("worker[{worker_id}] lỗi khi kiểm tra RAM: {error}");
+                continue;
+            }
+        }
+
         match claim_and_judge(&pool, box_id, worker_id).await {
             Ok(true) => {
-                // có việc — loop ngay
+                let mut system = System::new();
+                system.refresh_memory();
+                if system.available_memory() < 1024 * 1024 * 1024 {
+                    tracing::info!("worker[{worker_id}] RAM thấp sau khi chấm, nghỉ 1s");
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = notify.notified() => {}
+                    }
+                }
             }
             Ok(false) => {
                 // Hết việc — chờ 500ms HOẶC bị notify wake-up
@@ -108,6 +134,28 @@ async fn worker_loop(
                 }
             }
         }
+    }
+}
+
+fn wait_for_memory(min_available_mb: u64, shutdown: &AtomicBool) -> bool {
+    let mut system = System::new();
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return false;
+        }
+
+        system.refresh_memory();
+        let available_mb = system.available_memory() / (1024 * 1024);
+        if available_mb >= min_available_mb {
+            return true;
+        }
+
+        tracing::warn!(
+            "Chỉ còn {} MB RAM (cần {} MB). Tạm dừng chấm...",
+            available_mb,
+            min_available_mb
+        );
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 

@@ -71,11 +71,25 @@ impl Language {
         match self {
             Self::Cpp => Some((
                 "g++".into(),
-                vec!["-O2".into(), "-std=c++20".into(), "-o".into(), out, src],
+                vec![
+                    "-O2".into(),
+                    "-std=c++20".into(),
+                    "-Wall".into(),
+                    "-o".into(),
+                    out,
+                    src,
+                ],
             )),
             Self::C => Some((
                 "gcc".into(),
-                vec!["-O2".into(), "-std=c11".into(), "-o".into(), out, src],
+                vec![
+                    "-O2".into(),
+                    "-std=c11".into(),
+                    "-Wall".into(),
+                    "-o".into(),
+                    out,
+                    src,
+                ],
             )),
             Self::Rust => Some((
                 "rustc".into(),
@@ -362,6 +376,19 @@ fn compile(lang: Language, work: &Path) -> Result<(), String> {
         .output()
         .map_err(|e| format!("không chạy được {}: {e}", compiler.display()))?;
 
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut diagnostics = String::new();
+    if !stdout.trim().is_empty() {
+        diagnostics.push_str(stdout.trim());
+    }
+    if !stderr.trim().is_empty() {
+        if !diagnostics.is_empty() {
+            diagnostics.push('\n');
+        }
+        diagnostics.push_str(stderr.trim());
+    }
+
     if !output.status.success() {
         if output.status.code().is_none() {
             return Err(
@@ -369,20 +396,17 @@ fn compile(lang: Language, work: &Path) -> Result<(), String> {
                     .to_string(),
             );
         }
-
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let msg = if !stderr.trim().is_empty() {
-            stderr.trim().to_string()
-        } else {
-            stdout.trim().to_string()
-        };
         return Err(format!(
             "compile failed (exit {:?}):\n{}",
             output.status.code(),
-            msg
+            diagnostics
         ));
     }
+
+    if !diagnostics.is_empty() {
+        tracing::warn!("compiler diagnostics:\n{diagnostics}");
+    }
+
     Ok(())
 }
 
